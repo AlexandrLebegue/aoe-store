@@ -53,6 +53,9 @@ Toutes les lectures sont publiques sur le LAN. Les erreurs sont du JSON stable
 | GET | `/api/apps/{slug}` | détail : description, captures, versions triées |
 | GET | `/api/apps/{slug}/versions/{version}/download` | APK (`application/vnd.android.package-archive`) |
 | POST | `/api/publish` | publication multipart, `Authorization: Bearer <token>` |
+| POST | `/api/bugreports` | remontée d'un rapport JSON, `X-Report-Key: <clé>` |
+| GET | `/api/bugreports?since=<iso>&limit=50` | liste des rapports (sans stacktrace) |
+| GET | `/api/bugreports/{id}` | rapport complet (avec stacktrace) |
 | GET | `/files/**` | icônes, captures et APK en statique (cache immutable) |
 
 Exemple de résumé d'application :
@@ -96,6 +99,39 @@ Le serveur lit le package avec `aapt2`/`aapt` (repli : parseur AXML intégré),
 refuse un package incohérent (`422`), une version déjà publiée (`409`) et les
 fichiers invalides. Il calcule le SHA-256 et la taille, puis écrit les blobs sous
 `data/blobs/apps/{slug}/versions/v{versionCode}/`.
+
+### Rapports de bug
+
+`POST /api/bugreports` reçoit un JSON (64 Ko maximum) et exige l'en-tête
+`X-Report-Key`. La clé est générée au premier démarrage dans
+`data/report.token` (32 octets aléatoires, permissions `600`) ; elle n'est jamais
+renvoyée par l'API.
+
+```bash
+TOKEN=$(cat data/report.token)
+curl -s -X POST http://127.0.0.1:8099/api/bugreports \
+  -H "X-Report-Key: $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"id":"t1","kind":"crash","message":"boom","stacktrace":"at a()","createdAt":"2026-11-11T10:00:00Z"}'
+# {"id":"t1","fingerprint":"…","duplicate":false}
+```
+
+Le corps reconnu contient `id`, `kind` (`crash`, `error` ou `manual`), `message`,
+`stacktrace` et `createdAt`. Chaque rapport est stocké sous
+`data/bugreports/{annee}/{mois}/{id}.json` et résumé dans
+`data/bugreports/index.jsonl`. L'empreinte est le SHA-256 de
+`kind + message + première frame de stacktrace` ; `duplicate` vaut `true`
+lorsqu'une même empreinte a été reçue dans les 24 heures.
+
+Les lectures sont publiques, comme le reste du catalogue :
+
+```bash
+curl -s 'http://127.0.0.1:8099/api/bugreports?since=2026-11-01T00:00:00Z&limit=50'
+curl -s http://127.0.0.1:8099/api/bugreports/t1
+```
+
+La liste omet `stacktrace`, le détail le renvoie. `since` (ISO-8601) et `limit`
+(1 à 200, défaut 50) sont optionnels.
 
 ## Publier avec store-publish
 
@@ -201,6 +237,8 @@ erreurs 401/404/405/409/422 et la permission `600` du jeton.
 - `data/catalog.json` : catalogue courant (l'exemple vide est versionné).
 - `data/blobs/` : APK, icônes et captures (ignoré par git).
 - `data/publish.token` : jeton de publication, `chmod 600`, ignoré par git.
+- `data/report.token` : clé de remontée des rapports, `chmod 600`, ignoré par git.
+- `data/bugreports/` : rapports reçus et index `index.jsonl`, ignoré par git.
 - `data/tmp/` : uploads temporaires nettoyés après chaque publication.
 - Lectures publiques sur le LAN ; seule la publication exige le Bearer token.
 - Le serveur refuse les traversées de chemin et les requêtes malformées sans
