@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { CatalogStore } from './store.js';
+import { BugReportStore } from './bugreports.js';
 import { parseMultipart } from './multipart.js';
 import { HttpError, sendJson, sendError, methodNotAllowed } from './errors.js';
 
@@ -76,10 +77,28 @@ async function serveStatic(req, res, store, pathname) {
   stream.pipe(res);
 }
 
-async function route(req, res, store) {
+async function route(req, res, store, reports) {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const pathname = url.pathname;
   const isRead = req.method === 'GET' || req.method === 'HEAD';
+
+  if (pathname === '/api/bugreports') {
+    if (req.method === 'POST') {
+      if (!reports.verifyKey(req.headers['x-report-key'])) {
+        throw new HttpError(401, 'unauthorized', 'Clé de remontée manquante ou invalide');
+      }
+      const result = await reports.ingest(req);
+      return sendJson(res, 201, result);
+    }
+    if (isRead) return sendJson(res, 200, await reports.list(url.searchParams));
+    return methodNotAllowed(res, ['GET', 'HEAD', 'POST']);
+  }
+
+  const reportMatch = /^\/api\/bugreports\/([^/]+)$/.exec(pathname);
+  if (reportMatch) {
+    if (!isRead) return methodNotAllowed(res, ['GET', 'HEAD']);
+    return sendJson(res, 200, await reports.detail(decodeSegment(reportMatch[1])));
+  }
 
   if (pathname === '/api/health') {
     if (!isRead) return methodNotAllowed(res, ['GET', 'HEAD']);
@@ -186,9 +205,10 @@ export async function createStoreServer(options = {}) {
     options.dataDir ?? process.env.AOE_STORE_DATA_DIR ?? DEFAULT_DATA_DIR,
   );
   const store = await new CatalogStore({ dataDir, assetsDir: ASSETS_DIR }).init();
+  const reports = await new BugReportStore({ dataDir }).init();
   const server = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Report-Key');
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -196,7 +216,7 @@ export async function createStoreServer(options = {}) {
       return;
     }
     const startedAt = Date.now();
-    route(req, res, store)
+    route(req, res, store, reports)
       .catch((error) => {
         if (!(error instanceof HttpError)) {
           console.error('[store] erreur interne', error);
@@ -212,13 +232,13 @@ export async function createStoreServer(options = {}) {
       });
   });
 
-  return { server, store, dataDir };
+  return { server, store, reports, dataDir };
 }
 
 export async function startServer() {
   const port = Number(process.env.PORT ?? 8099);
   const host = process.env.HOST ?? '0.0.0.0';
-  const { server, store, dataDir } = await createStoreServer();
+  const { server, store, reports, dataDir } = await createStoreServer();
 
   server.listen(port, host, () => {
     const address = server.address();
@@ -231,6 +251,7 @@ export async function startServer() {
     for (const lan of lanAddresses) console.log(`[store] accessible sur le LAN : ${lan}`);
     console.log(`[store] données : ${dataDir}`);
     console.log(`[store] jeton de publication : ${store.tokenPath} (jamais exposé par l'API)`);
+    console.log(`[store] clé de rapports : ${reports.tokenPath} (jamais exposée par l'API)`);
   });
 
   const shutdown = () => {
