@@ -4,6 +4,8 @@ node_modules/
 # Données d'exécution
 data/blobs/
 data/publish.token
+data/report.token
+data/bugreports/
 data/tmp/
 
 # Android
