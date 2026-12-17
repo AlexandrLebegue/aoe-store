@@ -7,11 +7,11 @@ façon Play Store.
 Le dépôt est un monorepo :
 
 ```
-server/   API Node 22 (http natif, multipart maison), port 8099
+server/   API Node 22 (http natif, multipart maison), rapports de bug et liaison AoE, port 8099
 cli/      commande store-publish et serveur MCP stdio
 android/  client Compose (dev.proxboss.aoestore, minSdk 30)
 tools/    génération des visuels et des icônes (Pillow)
-data/     catalog.json, blobs et jeton de publication
+data/     catalog.json, blobs, jetons de publication/rapport et bugreports
 deploy/   unité systemd aoe-store.service
 shared/   code partagé (inspection APK, semver, accents)
 ```
@@ -33,7 +33,7 @@ Le jeton n'est jamais renvoyé par l'API.
 
 ```bash
 curl http://127.0.0.1:8099/api/health
-# {"status":"ok","apps":2}
+# {"status":"ok","apps":10}
 ```
 
 Pour un démarrage permanent, voir [deploy/README.md](deploy/README.md) :
@@ -55,9 +55,10 @@ Toutes les lectures sont publiques sur le LAN. Les erreurs sont du JSON stable
 | GET | `/api/apps/{slug}` | détail : description, captures, versions triées |
 | GET | `/api/apps/{slug}/versions/{version}/download` | APK (`application/vnd.android.package-archive`) |
 | POST | `/api/publish` | publication multipart, `Authorization: Bearer <token>` |
-| POST | `/api/bugreports` | remontée d'un rapport JSON, `X-Report-Key: <clé>` |
-| GET | `/api/bugreports?since=<iso>&limit=50` | liste des rapports (sans stacktrace) |
-| GET | `/api/bugreports/{id}` | rapport complet (avec stacktrace) |
+| POST | `/api/bugreports` | signalement `multipart` (`meta` + `image`) ou rapport JSON avec `X-Report-Key` |
+| GET | `/api/bugreports?since=<iso>&limit=50` | liste des rapports |
+| GET | `/api/bugreports/{id}` | rapport complet (texte, image, agent) |
+| GET | `/api/bugreports/{id}/image` | image jointe au rapport |
 | GET | `/files/**` | icônes, captures et APK en statique (cache immutable) |
 
 Exemple de résumé d'application :
@@ -102,38 +103,73 @@ refuse un package incohérent (`422`), une version déjà publiée (`409`) et le
 fichiers invalides. Il calcule le SHA-256 et la taille, puis écrit les blobs sous
 `data/blobs/apps/{slug}/versions/v{versionCode}/`.
 
-### Rapports de bug
+### Rapports de bug et correction automatique
 
-`POST /api/bugreports` reçoit un JSON (64 Ko maximum) et exige l'en-tête
-`X-Report-Key`. La clé est générée au premier démarrage dans
-`data/report.token` (32 octets aléatoires, permissions `600`) ; elle n'est jamais
-renvoyée par l'API.
+Deux modes d’envoi :
+
+- **Signalement utilisateur** (`multipart/form-data`) : champ `meta` JSON +
+  fichier `image` (PNG, JPEG ou WebP, 10 Mo maximum). Champs `meta` :
+  `message` (obligatoire, 4000 caractères max), `app` (slug, défaut
+  `aoe-store`), `appVersion`, `versionCode`, `kind` (`manual`), `device`
+  (objet) et `createdAt`. Ouvert sur le LAN avec une limite de 20
+  signalements/heure/IP ; définir `AOE_STORE_REPORT_KEY_REQUIRED=1` pour exiger
+  `X-Report-Key`.
+- **Rapport automatique JSON** (64 Ko maximum) : `id`, `kind` (`crash`, `error`
+  ou `manual`), `message`, `stacktrace`, `createdAt`, avec `X-Report-Key`
+  obligatoire. La clé est générée au premier démarrage dans `data/report.token`
+  (32 octets aléatoires, permissions `600`) et n’est jamais exposée par l’API.
 
 ```bash
-TOKEN=$(cat data/report.token)
+# Signalement manuel avec image
 curl -s -X POST http://127.0.0.1:8099/api/bugreports \
-  -H "X-Report-Key: $TOKEN" \
+  -F 'meta={"message":"Le bouton Installer plante","app":"aoe-store","appVersion":"1.0.4"}' \
+  -F 'image=@capture.png'
+
+# Rapport automatique JSON
+curl -s -X POST http://127.0.0.1:8099/api/bugreports \
+  -H "X-Report-Key: $(cat data/report.token)" \
   -H 'Content-Type: application/json' \
-  -d '{"id":"t1","kind":"crash","message":"boom","stacktrace":"at a()","createdAt":"2026-11-11T10:00:00Z"}'
-# {"id":"t1","fingerprint":"…","duplicate":false}
+  -d '{"id":"t1","kind":"crash","message":"boom","stacktrace":"at a()"}'
 ```
 
-Le corps reconnu contient `id`, `kind` (`crash`, `error` ou `manual`), `message`,
-`stacktrace` et `createdAt`. Chaque rapport est stocké sous
-`data/bugreports/{annee}/{mois}/{id}.json` et résumé dans
-`data/bugreports/index.jsonl`. L'empreinte est le SHA-256 de
-`kind + message + première frame de stacktrace` ; `duplicate` vaut `true`
-lorsqu'une même empreinte a été reçue dans les 24 heures.
+Chaque rapport est stocké sous `data/bugreports/{annee}/{mois}/{id}.json`,
+l’image sous `data/bugreports/{annee}/{mois}/{id}/image.*` et le résumé dans
+`data/bugreports/index.jsonl`. `duplicate` vaut `true` lorsqu’une même empreinte
+(message + app + image, ou stacktrace pour un rapport automatique) a déjà été
+reçue dans les 24 heures ; l’agent n’est alors pas relancé.
 
-Les lectures sont publiques, comme le reste du catalogue :
+**Correction automatique par Agent of Empires** : pour chaque nouveau rapport,
+le serveur crée une session AoE (`POST /api/sessions?wait=ready`, outil
+`opencode`) dans le projet source de l’application, puis envoie un prompt
+(`POST /api/sessions/{id}/send`) avec le texte, le lien de l’image, le projet et
+les consignes : corriger le bug, tester, incrémenter la version et publier avec
+`store-publish` (ou le MCP `aoe-store`). Le résultat est conservé dans `agent`
+(`started`, `failed`, `disabled` ou `duplicate`) et visible dans le détail du
+rapport.
+
+Configuration du serveur :
+
+| Variable | Défaut | Rôle |
+| --- | --- | --- |
+| `AOE_FIX_ENABLED` | `1` | active le déclenchement de l’agent |
+| `AOE_API_URL` | `http://127.0.0.1:8080` | API Agent of Empires (sur `.63` : `http://192.168.1.60:8080`) |
+| `AOE_API_TOKEN` / `AOE_API_TOKEN_FILE` | `~/.config/agent-of-empires/serve.token` | jeton API AoE si l’authentification est active |
+| `AOE_AGENT_TOOL` | `opencode` | agent lancé par AoE |
+| `AOE_FIX_WORKTREE` | `0` | crée un worktree et une branche par correction |
+| `AOE_STORE_PUBLIC_URL` | en-tête `Host` | URL publique de la boutique dans le prompt |
+| `AOE_STORE_PROJECTS` / `data/projects.json` | mapping interne | associe un slug à son projet source |
+
+Le mapping par défaut couvre `aoe-store`, `aoe-companion`, `bubbleclaw`,
+`comptoir`, `duo-duel`, `proxguard`, `rift-runner`, `station-kepler`, `morphic`
+(`morphic-android`) et `potato-farm` (`potato-clicker`). Un fichier
+`data/projects.json` de la forme `{"slug":"/chemin/du/projet"}` surcharge ce
+mapping. Les lectures restent publiques :
 
 ```bash
 curl -s 'http://127.0.0.1:8099/api/bugreports?since=2026-11-01T00:00:00Z&limit=50'
 curl -s http://127.0.0.1:8099/api/bugreports/t1
+curl -s -o capture.png http://127.0.0.1:8099/api/bugreports/t1/image
 ```
-
-La liste omet `stacktrace`, le détail le renvoie. `since` (ISO-8601) et `limit`
-(1 à 200, défaut 50) sont optionnels.
 
 ## Publier avec store-publish
 
@@ -248,8 +284,11 @@ aucun Hilt/Room. Thème sombre par défaut, clair/système dans les réglages.
 - Installation : téléchargement avec progression, vérification SHA-256,
   FileProvider + `ACTION_VIEW`, gestion de l'autorisation « sources inconnues »
   et de l'état installé au retour.
+- Signalement de bug : texte + image choisie dans la galerie, infos techniques
+  automatiques, envoi à `/api/bugreports` ; l’agent AoE corrige et publie la
+  mise à jour.
 - Réglages : URL du serveur (défaut `http://192.168.1.63:8099`), test de
-  connexion, thème système/sombre/clair, à propos.
+  connexion, thème système/sombre/clair, support, à propos.
 
 ### Construire et tester
 
@@ -260,7 +299,7 @@ ANDROID_HOME=/home/dev/android-sdk JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 
 ```
 
 APK : `android/app/build/outputs/apk/debug/app-debug.apk`
-(package `dev.proxboss.aoestore`, version `1.0.3`, versionCode `4`).
+(package `dev.proxboss.aoestore`, version `1.0.4`, versionCode `5`).
 
 Installation sur un appareil connecté :
 
@@ -269,18 +308,22 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Les tests unitaires couvrent le parsing du catalogue, la résolution de version,
-la vérification SHA-256 et le mapping des URLs.
+la vérification SHA-256, le mapping des URLs et le format des signalements de
+bug. Les tests serveur couvrent les rapports image+texte, la limite de débit,
+les doublons et le déclenchement de l’agent AoE (avec une fausse API AoE).
 
 ## Tests serveur
 
 ```bash
 cd /home/dev/projects/aoe-store
-/home/dev/node-v22.23.4-linux-x64/bin/node --test shared/test/*.test.js server/test/*.test.js
+/home/dev/node-v22.23.4-linux-x64/bin/node --test shared/test/*.test.js server/test/*.test.js cli/test/*.test.js
 ```
 
 Le test d'intégration publie le vrai APK `/tmp/AoE-Companion-0.9.2-debug.apk`
 (s'il est présent), vérifie le catalogue, le téléchargement, le SHA-256, les
-erreurs 401/404/405/409/422 et la permission `600` du jeton.
+erreurs 401/404/405/409/422 et la permission `600` du jeton. Les tests
+`bugreports` et `aoe-fixer` couvrent les signalements image+texte, la limite de
+débit, les doublons et le déclenchement d’Agent of Empires.
 
 ## Données et sécurité
 
@@ -289,7 +332,8 @@ erreurs 401/404/405/409/422 et la permission `600` du jeton.
   pas les fichiers déjà publiés).
 - `data/publish.token` : jeton de publication, `chmod 600`, ignoré par git.
 - `data/report.token` : clé de remontée des rapports, `chmod 600`, ignoré par git.
-- `data/bugreports/` : rapports reçus et index `index.jsonl`, ignoré par git.
+- `data/bugreports/` : rapports JSON, images et index `index.jsonl`, ignoré par git.
+- `data/projects.json` : mapping optionnel slug → projet source pour l’agent.
 - `data/tmp/` : uploads temporaires nettoyés après chaque publication.
 - Lectures publiques sur le LAN ; seule la publication exige le Bearer token.
 - Le serveur refuse les traversées de chemin et les requêtes malformées sans
@@ -303,3 +347,7 @@ erreurs 401/404/405/409/422 et la permission `600` du jeton.
   réglages si l'adresse LAN change.
 - Pour une nouvelle version du client, relancer la construction puis
   `store-publish` avec `--version`/`--version-code` incrémentés.
+- Redéployer le serveur sur `192.168.1.63` avec le nouveau code et
+  `AOE_API_URL=http://192.168.1.60:8080` (ou l’URL joignable de l’API AoE) pour
+  activer la correction automatique, puis publier le client 1.0.4
+  (`android/app/build/outputs/apk/debug/app-debug.apk`, versionCode 5).
