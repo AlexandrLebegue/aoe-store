@@ -5,6 +5,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { CatalogStore } from './store.js';
 import { BugReportStore } from './bugreports.js';
+import { AoEFixer } from './aoe-fixer.js';
 import { parseMultipart } from './multipart.js';
 import { HttpError, sendJson, sendError, methodNotAllowed } from './errors.js';
 
@@ -24,6 +25,35 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
   '.apk': 'application/vnd.android.package-archive',
 };
+
+function requestPublicUrl(req) {
+  const configured = process.env.AOE_STORE_PUBLIC_URL;
+  if (configured && configured.trim()) return configured.trim().replace(/\/+$/, '');
+  const host = req.headers['x-forwarded-host'] ?? req.headers.host;
+  if (!host) return '';
+  const proto = String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0].trim();
+  return `${proto}://${host}`.replace(/\/+$/, '');
+}
+
+function createFixer(options, dataDir) {
+  if (options.aoeFixer === false) return null;
+  if (options.aoeFixer && typeof options.aoeFixer === 'object') return options.aoeFixer;
+  const enabled =
+    options.aoeFixer === true ||
+    !['0', 'false', 'no', 'off'].includes(
+      String(process.env.AOE_FIX_ENABLED ?? '1').trim().toLowerCase(),
+    );
+  if (!enabled) return null;
+  try {
+    return new AoEFixer({
+      projectsFile: path.join(dataDir, 'projects.json'),
+      ...(options.aoeFixerOptions ?? {}),
+    });
+  } catch (error) {
+    console.warn(`[store] agent de correction AoE désactivé : ${error.message}`);
+    return null;
+  }
+}
 
 function decodeSegment(value) {
   try {
@@ -84,14 +114,43 @@ async function route(req, res, store, reports) {
 
   if (pathname === '/api/bugreports') {
     if (req.method === 'POST') {
+      const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+      const publicUrl = requestPublicUrl(req);
+      if (contentType.startsWith('multipart/form-data')) {
+        if (reports.requireKeyForManual && !reports.verifyKey(req.headers['x-report-key'])) {
+          throw new HttpError(401, 'unauthorized', 'Clé de remontée manquante ou invalide');
+        }
+        const result = await reports.ingestManual(req, { publicUrl });
+        return sendJson(res, 201, result);
+      }
       if (!reports.verifyKey(req.headers['x-report-key'])) {
         throw new HttpError(401, 'unauthorized', 'Clé de remontée manquante ou invalide');
       }
-      const result = await reports.ingest(req);
+      const result = await reports.ingest(req, { publicUrl });
       return sendJson(res, 201, result);
     }
     if (isRead) return sendJson(res, 200, await reports.list(url.searchParams));
     return methodNotAllowed(res, ['GET', 'HEAD', 'POST']);
+  }
+
+  const reportImageMatch = /^\/api\/bugreports\/([^/]+)\/image$/.exec(pathname);
+  if (reportImageMatch) {
+    if (!isRead) return methodNotAllowed(res, ['GET', 'HEAD']);
+    const image = await reports.getImage(decodeSegment(reportImageMatch[1]));
+    res.writeHead(200, {
+      'Content-Type': image.contentType,
+      'Content-Length': image.size,
+      'Cache-Control': 'private, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    const stream = fs.createReadStream(image.absolutePath);
+    stream.once('error', () => res.destroy());
+    stream.pipe(res);
+    return;
   }
 
   const reportMatch = /^\/api\/bugreports\/([^/]+)$/.exec(pathname);
@@ -205,7 +264,13 @@ export async function createStoreServer(options = {}) {
     options.dataDir ?? process.env.AOE_STORE_DATA_DIR ?? DEFAULT_DATA_DIR,
   );
   const store = await new CatalogStore({ dataDir, assetsDir: ASSETS_DIR }).init();
-  const reports = await new BugReportStore({ dataDir }).init();
+  const fixer = createFixer(options, dataDir);
+  const reports = await new BugReportStore({
+    dataDir,
+    fixer,
+    publicUrl: options.publicUrl ?? process.env.AOE_STORE_PUBLIC_URL ?? null,
+    ...(options.reportOptions ?? {}),
+  }).init();
   const server = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Report-Key');
@@ -232,13 +297,13 @@ export async function createStoreServer(options = {}) {
       });
   });
 
-  return { server, store, reports, dataDir };
+  return { server, store, reports, fixer, dataDir };
 }
 
 export async function startServer() {
   const port = Number(process.env.PORT ?? 8099);
   const host = process.env.HOST ?? '0.0.0.0';
-  const { server, store, reports, dataDir } = await createStoreServer();
+  const { server, store, reports, fixer, dataDir } = await createStoreServer();
 
   server.listen(port, host, () => {
     const address = server.address();
@@ -252,6 +317,15 @@ export async function startServer() {
     console.log(`[store] données : ${dataDir}`);
     console.log(`[store] jeton de publication : ${store.tokenPath} (jamais exposé par l'API)`);
     console.log(`[store] clé de rapports : ${reports.tokenPath} (jamais exposée par l'API)`);
+    if (fixer) {
+      console.log(
+        `[store] agent de correction AoE : ${fixer.apiUrl} (outil ${fixer.tool}${
+          fixer.worktree ? ', worktree' : ''
+        }${fixer.apiToken ? ', jeton configuré' : ', sans jeton'})`,
+      );
+    } else {
+      console.log('[store] agent de correction AoE : désactivé');
+    }
   });
 
   const shutdown = () => {
@@ -262,7 +336,7 @@ export async function startServer() {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
-  return { server, store, dataDir };
+  return { server, store, fixer, dataDir };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

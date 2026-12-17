@@ -14,6 +14,14 @@ Environment=NODE_ENV=production
 Environment=HOST=0.0.0.0
 Environment=PORT=8099
 Environment=AOE_STORE_DATA_DIR=/home/dev/projects/aoe-store/data
+# Correction automatique des bugs par Agent of Empires
+Environment=AOE_FIX_ENABLED=true
+# Décommenter et adapter si la boutique ne partage pas la machine avec l'API AoE
+# Environment=AOE_API_URL=http://192.168.1.60:8080
+# Environment=AOE_API_TOKEN_FILE=/home/dev/.config/agent-of-empires/serve.token
+# Environment=AOE_STORE_PUBLIC_URL=http://192.168.1.63:8099
+# Environment=AOE_AGENT_TOOL=opencode
+# Environment=AOE_FIX_WORKTREE=false
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
