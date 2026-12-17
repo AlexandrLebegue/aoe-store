@@ -34,6 +34,8 @@ object UrlMapper {
     fun download(baseUrl: String, slug: String, version: String): String =
         "${normalizeBase(baseUrl)}/api/apps/${encodeSegment(slug)}/versions/${encodeSegment(version)}/download"
 
+    fun bugReports(baseUrl: String): String = "${normalizeBase(baseUrl)}/api/bugreports"
+
     private fun encodeSegment(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.toString()).replace("+", "%20")
 }

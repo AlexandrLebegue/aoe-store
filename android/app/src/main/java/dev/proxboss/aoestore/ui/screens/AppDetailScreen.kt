@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -44,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -89,6 +91,7 @@ fun AppDetailScreen(
     onToggleHistory: () -> Unit,
     onRetry: () -> Unit,
     onMessageConsumed: () -> Unit,
+    onReportBug: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -126,6 +129,7 @@ fun AppDetailScreen(
                     onOpenUnknownSources = onOpenUnknownSources,
                     onCheckPermission = onCheckPermission,
                     onToggleHistory = onToggleHistory,
+                    onReportBug = onReportBug,
                 )
                 else -> DetailError(
                     message = "Fiche indisponible",
@@ -147,6 +151,7 @@ private fun DetailContent(
     onOpenUnknownSources: () -> Unit,
     onCheckPermission: () -> Unit,
     onToggleHistory: () -> Unit,
+    onReportBug: () -> Unit,
 ) {
     val latest = state.latestVersion
     val installed = state.installedVersionCode
@@ -160,7 +165,13 @@ private fun DetailContent(
         contentPadding = PaddingValues(bottom = 40.dp),
     ) {
         item {
-            DetailHeader(detail = detail, serverUrl = state.serverUrl, accent = accent, onBack = onBack)
+            DetailHeader(
+                detail = detail,
+                serverUrl = state.serverUrl,
+                accent = accent,
+                onBack = onBack,
+                onReportBug = onReportBug,
+            )
         }
         item {
             AppIdentity(detail = detail, serverUrl = state.serverUrl, accent = accent)
@@ -207,10 +218,27 @@ private fun DetailContent(
             )
         }
         item {
+            OutlinedButton(
+                onClick = onReportBug,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.BugReport,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Signaler un problème")
+            }
+        }
+        item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 28.dp),
+                    .padding(top = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -229,6 +257,7 @@ private fun DetailHeader(
     serverUrl: String,
     accent: Color,
     onBack: () -> Unit,
+    onReportBug: () -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -271,21 +300,40 @@ private fun DetailHeader(
                 tint = Color.White,
             )
         }
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = accent.copy(alpha = 0.28f),
-            border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
+        Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(14.dp),
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = detail.category,
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = accent.copy(alpha = 0.28f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
+            ) {
+                Text(
+                    text = detail.category,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+            IconButton(
+                onClick = onReportBug,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f)),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.BugReport,
+                    contentDescription = "Signaler un problème",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
     }
 }

@@ -43,5 +43,6 @@ class UrlMapperTest {
             "http://host:8099/api/apps/aoe-companion/versions/0.9.2/download",
             UrlMapper.download("http://host:8099", "aoe-companion", "0.9.2"),
         )
+        assertEquals("http://host:8099/api/bugreports", UrlMapper.bugReports("http://host:8099/"))
     }
 }

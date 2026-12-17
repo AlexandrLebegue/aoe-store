@@ -19,4 +19,12 @@ class StoreRepository(
     suspend fun appDetail(baseUrl: String, slug: String): AppDetail = api.appDetail(baseUrl, slug)
 
     suspend fun health(baseUrl: String): Health = api.health(baseUrl)
+
+    suspend fun submitBugReport(
+        baseUrl: String,
+        metaJson: String,
+        imageBytes: ByteArray,
+        fileName: String = "capture.jpg",
+        mimeType: String = "image/jpeg",
+    ): BugReportSubmission = api.submitBugReport(baseUrl, metaJson, imageBytes, fileName, mimeType)
 }

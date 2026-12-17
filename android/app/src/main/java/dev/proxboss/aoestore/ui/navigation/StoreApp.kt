@@ -24,10 +24,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.proxboss.aoestore.AppContainer
+import dev.proxboss.aoestore.ui.BugReportViewModel
 import dev.proxboss.aoestore.ui.CatalogViewModel
 import dev.proxboss.aoestore.ui.DetailViewModel
 import dev.proxboss.aoestore.ui.SettingsViewModel
 import dev.proxboss.aoestore.ui.screens.AppDetailScreen
+import dev.proxboss.aoestore.ui.screens.BugReportScreen
 import dev.proxboss.aoestore.ui.screens.HomeScreen
 import dev.proxboss.aoestore.ui.screens.SettingsScreen
 import dev.proxboss.aoestore.ui.theme.AoEStoreTheme
@@ -36,7 +38,9 @@ private object Routes {
     const val HOME = "home"
     const val SETTINGS = "settings"
     const val APP = "app/{slug}"
+    const val REPORT = "report/{slug}"
     fun app(slug: String): String = "app/${Uri.encode(slug)}"
+    fun report(slug: String): String = "report/${Uri.encode(slug)}"
 }
 
 @Composable
@@ -78,13 +82,26 @@ fun StoreApp(container: AppContainer) {
                 SettingsRoute(
                     container = container,
                     onBack = { navController.popBackStack() },
+                    onReportBug = { navController.navigate(Routes.report("aoe-store")) },
                 )
             }
             composable(
                 route = Routes.APP,
                 arguments = listOf(navArgument("slug") { type = NavType.StringType }),
             ) { entry ->
+                val slug = entry.arguments?.getString("slug").orEmpty()
                 DetailRoute(
+                    container = container,
+                    slug = slug,
+                    onBack = { navController.popBackStack() },
+                    onReportBug = { navController.navigate(Routes.report(slug)) },
+                )
+            }
+            composable(
+                route = Routes.REPORT,
+                arguments = listOf(navArgument("slug") { type = NavType.StringType }),
+            ) { entry ->
+                ReportRoute(
                     container = container,
                     slug = entry.arguments?.getString("slug").orEmpty(),
                     onBack = { navController.popBackStack() },
@@ -125,6 +142,7 @@ private fun DetailRoute(
     container: AppContainer,
     slug: String,
     onBack: () -> Unit,
+    onReportBug: () -> Unit,
 ) {
     val factory = remember(container, slug) {
         viewModelFactory {
@@ -163,6 +181,7 @@ private fun DetailRoute(
         onToggleHistory = viewModel::toggleHistory,
         onRetry = viewModel::load,
         onMessageConsumed = viewModel::consumeMessage,
+        onReportBug = onReportBug,
     )
 }
 
@@ -170,6 +189,7 @@ private fun DetailRoute(
 private fun SettingsRoute(
     container: AppContainer,
     onBack: () -> Unit,
+    onReportBug: () -> Unit,
 ) {
     val factory = remember(container) {
         viewModelFactory {
@@ -188,5 +208,38 @@ private fun SettingsRoute(
         onSaveServerUrl = viewModel::saveServerUrl,
         onTestConnection = viewModel::testConnection,
         onThemeModeChange = viewModel::setThemeMode,
+        onReportBug = onReportBug,
+    )
+}
+
+@Composable
+private fun ReportRoute(
+    container: AppContainer,
+    slug: String,
+    onBack: () -> Unit,
+) {
+    val factory = remember(container, slug) {
+        viewModelFactory {
+            initializer {
+                BugReportViewModel(
+                    repository = container.repository,
+                    settings = container.settings,
+                    imagePreparer = container.imagePreparer,
+                    slug = slug,
+                )
+            }
+        }
+    }
+    val viewModel: BugReportViewModel = viewModel(factory = factory)
+    val state by viewModel.state.collectAsStateWithLifecycle()
+
+    BugReportScreen(
+        state = state,
+        onBack = onBack,
+        onMessageChange = viewModel::onMessageChange,
+        onImageSelected = viewModel::onImageSelected,
+        onRemoveImage = viewModel::removeImage,
+        onSubmit = viewModel::submit,
+        onReset = viewModel::reset,
     )
 }

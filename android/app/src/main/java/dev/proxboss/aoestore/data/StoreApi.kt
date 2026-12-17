@@ -2,8 +2,11 @@ package dev.proxboss.aoestore.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 class StoreApi(private val client: OkHttpClient) {
@@ -23,6 +26,38 @@ class StoreApi(private val client: OkHttpClient) {
 
     suspend fun appDetail(baseUrl: String, slug: String): AppDetail {
         return CatalogParser.parseDetail(get(UrlMapper.app(baseUrl, slug)))
+    }
+
+    suspend fun submitBugReport(
+        baseUrl: String,
+        metaJson: String,
+        imageBytes: ByteArray,
+        fileName: String = "capture.jpg",
+        mimeType: String = "image/jpeg",
+    ): BugReportSubmission = withContext(Dispatchers.IO) {
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("meta", metaJson)
+            .addFormDataPart("image", fileName, imageBytes.toRequestBody(mimeType.toMediaType()))
+            .build()
+        val request = Request.Builder()
+            .url(UrlMapper.bugReports(baseUrl))
+            .header("Accept", "application/json")
+            .post(body)
+            .build()
+        client.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val message = runCatching {
+                    JSONObject(raw).optJSONObject("error")?.optString("message")
+                }.getOrNull()
+                throw ApiException(
+                    response.code,
+                    message?.takeIf { it.isNotBlank() } ?: "Le serveur a répondu HTTP ${response.code}",
+                )
+            }
+            BugReportParser.parseSubmission(raw)
+        }
     }
 
     private suspend fun getJson(url: String): JSONObject = JSONObject(get(url))

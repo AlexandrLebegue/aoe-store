@@ -3,6 +3,7 @@ package dev.proxboss.aoestore
 import android.app.Application
 import android.content.Context
 import dev.proxboss.aoestore.data.ApkDownloader
+import dev.proxboss.aoestore.data.BugReportImagePreparer
 import dev.proxboss.aoestore.data.SettingsStore
 import dev.proxboss.aoestore.data.StoreApi
 import dev.proxboss.aoestore.data.StoreRepository
@@ -36,4 +37,5 @@ class AppContainer(context: Context) {
     val repository = StoreRepository(api, settings)
     val downloader = ApkDownloader(okHttpClient, appContext)
     val installer = ApkInstaller(appContext)
+    val imagePreparer = BugReportImagePreparer(appContext)
 }
