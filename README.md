@@ -112,8 +112,9 @@ Deux modes d’envoi :
   `message` (obligatoire, 4000 caractères max), `app` (slug, défaut
   `aoe-store`), `appVersion`, `versionCode`, `kind` (`manual`), `device`
   (objet) et `createdAt`. Ouvert sur le LAN avec une limite de 20
-  signalements/heure/IP ; définir `AOE_STORE_REPORT_KEY_REQUIRED=1` pour exiger
-  `X-Report-Key`.
+  signalements/heure/IP. `AOE_STORE_REPORT_KEY_REQUIRED=1` permet d’exiger
+  `X-Report-Key` pour les clients qui savent l’envoyer (le client Android
+  intégré n’en envoie pas).
 - **Rapport automatique JSON** (64 Ko maximum) : `id`, `kind` (`crash`, `error`
   ou `manual`), `message`, `stacktrace`, `createdAt`, avec `X-Report-Key`
   obligatoire. La clé est générée au premier démarrage dans `data/report.token`
